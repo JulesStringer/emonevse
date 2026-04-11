@@ -20,87 +20,103 @@ async function connect_mqtt(){
     });
 }
 let status;
-function init_status(){
-    let d = new Date();
-    status={
-        local_time: d.toIS,
-        temp: 0,
-        pilot: 32,
-        vehicle: 0,
-        manual_override: 0,
-        freeram: 200000,
-        divertmode: 1,
-        max_current:32,
-        voltage: 240,
-        grid_ie: 0,
-        amp: 0,
-        power: 0,
-        limit_type: "none" ,
-        limit_value: 0,
-        limit_auto_release: true,
-        override_state: "active",
-        override_charge_current: 32,
-        override_auto_release: true,
-        override_type: null
-    };
+async function get_status(){
+    const url = baseurl + 'status';
+    return new Promise((resolve, reject) => {
+        http.get(url, (res) => {
+            let data = '';
+            res.on('data', (chunk) => {
+                data += chunk;
+            });
+            res.on('end', () => {
+                try {
+                    const jsonData = JSON.parse(data);
+                    resolve(jsonData);
+                } catch (err) {
+                    reject(err);
+                }
+            });
+        }).on('error', (err) => {
+            reject(err);
+        });
+    });
 }
-function publish(){
-    if ( !status.local_time ){
-        let d = new Date();
-        status.local_time = d.toISOString();
+async function get_limit(){
+    const url = baseurl + 'limit';
+    return new Promise((resolve, reject) => {
+        http.get(url, (res) => {
+            let data = '';
+            res.on('data', (chunk) => {
+                data += chunk;
+            });
+            res.on('end', () => {
+                try {
+                    const jsonData = JSON.parse(data);
+                    resolve(jsonData);
+                } catch (err) {
+                    reject(err);
+                }
+            });
+        }).on('error', (err) => {
+            reject(err);
+        });
+    });
+}
+async function get_override(){
+    const url = baseurl + 'override';
+    return new Promise((resolve, reject) => {
+        http.get(url, (res) => {
+            let data = '';
+            res.on('data', (chunk) => {
+                data += chunk;
+            });
+            res.on('end', () => {
+                try {
+                    const jsonData = JSON.parse(data);
+                    resolve(jsonData);
+                } catch (err) {
+                    reject(err);
+                }
+            });
+        }).on('error', (err) => {
+            reject(err);
+        });
+    });
+}
+
+async function publish(){
+    let status = await get_status();
+    let limit = await get_limit();
+    let override = await get_override();
+    if ( override ){
+        console.log(`override: ${JSON.stringify(override, null, 2)}`);
     }
-    mqtt_client.publish('evse/summary',JSON.stringify(status))
-    console.log(`evse/summary: ${JSON.stringify(status, null, 2)}`);
-    init_status();
+    let summary = {
+        local_time: status.time,
+        temp: status.temp,
+        pilot: status.pilot,
+        vehicle: status.vehicle,
+        manual_override: status.manual_override,
+        freeram: status.freeram,
+        divertmode: status.divertmode,
+        max_current: status.max_current,
+        voltage: status.voltage,
+        grid_ie: status.grid_ie,
+        amp: status.amp,
+        power: status.power,
+        limit_type: limit.type || 'none',
+        limit_value: limit ? limit.value : null,
+        limit_auto_release: limit ? limit.auto_release : 1,
+        override_type: override.state || 'none',
+        override_charge_current: override ? override.charge_current : null,
+        override_auto_release: override ? override.auto_release : null,
+    }
+    mqtt_client.publish('evse/summary',JSON.stringify(summary));
+    console.log(`evse/summary: ${JSON.stringify(summary, null, 2)}`);
 }
 async function run(){
-    init_status();
-    const mqtt_client = await connect_mqtt();
-    await mqtt_client.subscribe('openevse/#');
-    mqtt_client.on('message' , function(topic, message){
-        let subtopic = topic.split('/')[1];
-        message = message.toString();
-        switch(subtopic){
-            case 'limit':
-                {
-                    let obj = JSON.parse(message);
-                    status.limit_type = obj.type;
-                    status.limit_value = parseInt(obj.value);
-                    status.limit_auto_release = obj.auto_release;
-                }
-                break;
-            case 'override':
-                {
-                    let obj = JSON.parse(message);
-                    status.override_state = obj.state;
-                    if ( obj.charge_current && !isNaN(obj.charge_current)){
-                        status.charge_current = parseFloat(obj.charge_current);
-                    }
-                    status.override_auto_release = obj.auto_release;
-                }
-                break;
-            case 'temp':
-                status[subtopic] = parseFloat(message) / 10;
-                break;
-            case 'local_time':
-                status.local_time = new Date(message);
-                break;
-            case 'pilot':
-            case 'vehicle':
-            case 'manual_override':
-            case 'freeram':
-            case 'divertmode':
-            case 'max_current':
-                status[subtopic] = parseInt(message);
-                break;
-            case 'voltage':
-            case 'grid_ie':
-            case 'amp':
-            case 'power':
-                status[subtopic] = isNaN(message) ? message : parseFloat(message);
-                break;
-        }
-    });
+    mqtt_client = await connect_mqtt();
+    await publish();
     setInterval(publish, 30000);
 }
 run().then(() => {
